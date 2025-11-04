@@ -1,0 +1,15 @@
+{
+  "name": "veritasfs",
+  "version": "1.0.0",
+  "description": "VeritasFS Blockchain project",
+  "scripts": {
+    "test": "hardhat test"
+  },
+  "devDependencies": {
+    "@ethersproject/providers": "^5.8.0",
+    "@nomicfoundation/hardhat-toolbox": "^2.0.0",
+    "@nomiclabs/hardhat-waffle": "^2.0.6",
+    "ethereum-waffle": "^3.4.4",
+    "hardhat": "^2.12.0"
+  }
+}

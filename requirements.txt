@@ -1,0 +1,4 @@
+web3==6.0.0
+flask
+requests
+colorama==0.4.6

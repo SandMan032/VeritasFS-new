@@ -1,0 +1,80 @@
+{
+  "title": "VeritasFS Multi-Laptop Quickstart",
+  "description": "Focused steps for running the demo across multiple laptops on the same LAN or across the internet (ngrok). Copy-pasteable PowerShell commands.",
+  "recommended": "LAN (single authoritative seeder + leechers using --become-seeder) is the easiest and most efficient.",
+  "lan_quickstart": {
+    "summary": "Run one laptop as the source seeder (bind to 0.0.0.0), open firewall port temporarily, then run leecher(s) on other laptops pointing to the source IP. Optionally have leechers use --become-seeder so they reseed.",
+    "steps": [
+      {
+        "id": 1,
+        "title": "Prepare chunks on Seeder A",
+        "commands": [
+          "cd M:\\demo",
+          "# Option A: direct Python helper (cross-shell)",
+          "python .\\scripts\\prepare_chunks.py --file \"input/sample.pdf\" --chunk-size 256 --outdir data/chunks",
+          "# Option B: PowerShell helper (single command, recommended on Windows)",
+          ".\\scripts\\prepare_and_verify.ps1 -File \"input\\sample.pdf\" -ChunkSize 256 -OutDir \"data/chunks\"",
+          "# verify",
+          "Get-ChildItem .\\data\\chunks | Select-Object Name,Length"
+        ],
+        "notes": "Idempotent; run once on the machine(s) that will host the chunk files. Use the PowerShell helper for a single copy/paste on Windows."
+      },
+      {
+        "id": 2,
+        "title": "Open firewall for demo (Admin)",
+        "command": "# On Seeder A (run as Administrator)\nNew-NetFirewallRule -DisplayName \"VeritasFS Seeder 5000\" -Direction Inbound -Action Allow -Protocol TCP -LocalPort 5000",
+        "notes": "Optional but often required on Windows. Remove rule after demo with Remove-NetFirewallRule."
+      },
+      {
+        "id": 3,
+        "title": "Start Seeder A (bind to all interfaces)",
+        "command": "cd M:\\demo\npython .\\scripts\\seeder.py --host 0.0.0.0 --port 5000 --chunks_dir data/chunks",
+        "notes": "--host 0.0.0.0 allows other machines on the LAN to reach the server. Keep this terminal open."
+      },
+      {
+        "id": 4,
+        "title": "Discover Seeder A IP",
+        "command": "# On Seeder A\nipconfig | Select-String -Pattern \"IPv4\" -Context 0,0\n# or\nGet-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -notlike '169.*' } | Select-Object IPAddress",
+        "notes": "Note the IPv4 address (example: 192.168.1.42)."
+      },
+      {
+        "id": 5,
+        "title": "Test connectivity from Laptop B",
+        "command": "Test-NetConnection -ComputerName 192.168.1.42 -Port 5000\nInvoke-WebRequest http://192.168.1.42:5000/chunk/0 -OutFile .\\tmp_chunk0\nGet-Item .\\tmp_chunk0 | Select Name,Length",
+        "notes": "Replace IP with Seeder A's IP. If Test-NetConnection shows TcpTestSucceeded = True, proceed."
+      },
+      {
+        "id": 6,
+        "title": "Run leecher on Laptop B (become-seeder)",
+        "command": "cd M:\\demo\npython .\\scripts\\leecher.py --seeders http://192.168.1.42:5000 --file_path input/demo_file.txt --output output/recovered_demo_file.txt --become-seeder --reseed-port 6000 --reseed-dir data/recovered_chunks",
+        "notes": "After completion Laptop B will serve recovered chunks at port 6000. Other peers may include it as a seeder."
+      }
+    ]
+  },
+  "internet_quickstart_ngrok": {
+    "summary": "Expose the seeder temporarily using ngrok; lea cher connects to the public ngrok URL.",
+    "steps": [
+      {
+        "id": 1,
+        "title": "Run ngrok on Seeder A",
+        "command": "# after installing and authenticating ngrok\nngrok http 5000",
+        "notes": "ngrok will provide a public HTTPS URL like https://abcd-1234.ngrok.io. Use that URL as the seeder address."
+      },
+      {
+        "id": 2,
+        "title": "Run leecher via ngrok URL",
+        "command": "cd M:\\demo\npython .\\scripts\\leecher.py --seeders https://abcd-1234.ngrok.io --file_path input/demo_file.txt --output output/recovered_via_ngrok.txt",
+        "notes": "Replace the ngrok URL with the one printed by the ngrok process."
+      }
+    ]
+  },
+  "efficiency_notes": [
+    "Use --become-seeder on leechers so recovered machines help reseed (reduces load on Seeder A).",
+    "For many clients, run multiple seeders or use a cloud VM with high bandwidth as the initial seeder.",
+    "Prefer wired / gigabit LAN for fastest throughput during demos."
+  ],
+  "security_cleanup": [
+    "Remove opened firewall rules after the demo: Remove-NetFirewallRule -DisplayName 'VeritasFS Seeder 5000'",
+    "Stop ngrok or close tunnels when finished."
+  ]
+}

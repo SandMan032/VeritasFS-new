@@ -1,0 +1,140 @@
+{
+  "title": "VeritasFS Demo Runbook (no venv, PowerShell)",
+  "description": "Complete, copy-pasteable PowerShell runbook from fresh checkout to deploy, register, run seeders and leechers (leecher -> seeder), and verify.",
+  "prerequisites": [
+    "Node.js and npm installed",
+    "Python 3 installed (use `python` or `py -3`)",
+    "Run from repository root: M:\\demo"
+  ],
+  "notes": "This runbook installs only the minimal Python packages required (web3, flask, requests). Installing globally can affect other projects; use per-user installs with --user if you prefer.",
+  "steps": [
+    {
+      "id": 1,
+      "title": "Install Node dev dependencies",
+      "command": "cd M:\\demo\nnpm install",
+      "notes": "Runs once to install Hardhat and dev dependencies from package.json"
+    },
+    {
+      "id": 2,
+      "title": "Install minimal Python packages (no venv)",
+      "commands": [
+        "# per-user (preferred)\npy -3 -m pip install --user web3==6.0.0 flask requests colorama==0.4.6",
+        "# or system-wide\npython -m pip install web3==6.0.0 flask requests colorama==0.4.6"
+      ],
+      "notes": "If you have multiple Python installs, use the launcher (py -3). This adds colorama so console colors render correctly on Windows."
+    },
+    {
+      "id": 3,
+      "title": "Compile smart contracts",
+      "command": "cd M:\\demo\nnpx hardhat compile",
+      "notes": "Produces artifacts under artifacts/ on success."
+    },
+    {
+      "id": 4,
+      "title": "Start Hardhat node (keep this terminal open)",
+      "command": "cd M:\\demo\nnpx hardhat node",
+      "notes": "Copy one of the printed private keys (0x...) for DEPLOYER_PRIVATE_KEY."
+    },
+    {
+      "id": 5,
+      "title": "Set deployer private key in PowerShell",
+      "command": "$env:DEPLOYER_PRIVATE_KEY = '0xdf57089febbacf7ba0bc227dafbffa9fc08a93fdc68e1e42411a14efcf23656e'",
+      "notes": "Replace with the key shown by hardhat node. No leading/trailing spaces. To persist across new shells use setx."
+    },
+    {
+      "id": 6,
+      "title": "Deploy FileRegistry contract",
+      "command": "cd M:\\demo\npython .\\scripts\\deploy_contract.py",
+      "notes": "Writes deployed address to deployed_address.txt in repo root. Requires Hardhat node running."
+    },
+    {
+      "id": 7,
+      "title": "Compute file hash, Merkle root and chunk count",
+      "command": "cd M:\\demo\npython .\\scripts\\compute_hashes.py --file input/sample.pdf --chunk-size 256",
+      "notes": "Note the printed file_hash, root_hash and chunk_count; use them when registering on-chain. Uses 256-byte chunks."
+    },
+    {
+      "id": 8,
+      "title": "Register file metadata on-chain",
+      "command": "cd M:\\demo\npython .\\scripts\\register_file.py --file_hash 0x... --root_hash 0x... --chunk_count N",
+      "notes": "Replace 0x... and N with values from step 7. Uses DEPLOYER_PRIVATE_KEY to sign."
+    },
+    {
+      "id": 9,
+      "title": "Prepare chunk files",
+      "commands": [
+        "cd M:\\demo",
+        "# flexible: choose any file and chunk size (default 256 bytes)",
+        "python .\\scripts\\prepare_chunks.py --file \"input/sample.pdf\" --chunk-size 256 --outdir data/chunks",
+        "# OR use the PowerShell helper (single command copy/paste):",
+        ".\\scripts\\prepare_and_verify.ps1 -File \"input/sample.pdf\" -ChunkSize 256 -OutDir \"data/chunks\"",
+        "# verify",
+        "Get-ChildItem .\\data\\chunks | Select-Object Name,Length"
+      ],
+      "notes": "Idempotent: creates chunk files under data/chunks. Use --file to choose a different filename and --chunk-size to adjust chunk size. Paste commands line-by-line into PowerShell or run the included helper script: `python .\\scripts\\prepare_chunks.py --file <path>` or `.\\scripts\\prepare_and_verify.ps1 -File <path>`"
+    },
+    {
+      "id": 10,
+      "title": "Start honest seeder (Terminal A, keep open)",
+      "command": "cd M:\\demo\npython .\\scripts\\seeder.py --port 5000 --chunks_dir data/chunks",
+      "notes": "Serves correct chunks from data/chunks."
+    },
+    {
+      "id": 11,
+      "title": "(Optional) Start corrupted seeder (Terminal B, keep open)",
+      "command": "cd M:\\demo\npython .\\scripts\\seeder.py --port 5001 --chunks_dir data/chunks --corrupted",
+      "notes": "Corrupts chunk indices where index % 3 == 0 to demonstrate verification failures."
+    },
+    {
+      "id": 12,
+      "title": "Run leecher and become a seeder (Terminal C, keep open)",
+      "command": "cd M:\\demo\npython .\\scripts\\leecher.py --seeders http://127.0.0.1:5000 http://127.0.0.1:5001 --file_path input/sample.pdf --output output/recovered_sample.pdf --become-seeder --reseed-port 6000 --reseed-dir data/recovered_chunks",
+      "notes": "Downloads & verifies chunks, writes recovered file, audit (logs/leecher_audit.json), recovered_chunks, and starts a reseeder at port 6000."
+    },
+    {
+      "id": 13,
+      "title": "Verify reseeder serves recovered chunks",
+      "command": "Invoke-WebRequest http://127.0.0.1:6000/chunk/0 -OutFile .\\tmp_chunk0\nGet-Item .\\tmp_chunk0 | Select Name,Length",
+      "notes": "Confirms the reseeder started by the leecher is serving chunk 0."
+    },
+    {
+      "id": 14,
+      "title": "Run second leecher (downloads from original seeder + reseeder)",
+      "command": "cd M:\\demo\npython .\\scripts\\leecher.py --seeders http://127.0.0.1:5000 http://127.0.0.1:6000 --file_path input/sample.pdf --output output/recovered_sample_from_both.pdf",
+      "notes": "Demonstrates both the original seeder and the previous leecher-now-seeder serving chunks."
+    },
+    {
+      "id": 15,
+      "title": "Inspect audit, logs and outputs",
+      "commands": [
+        "Get-Content .\\logs\\leecher_audit.json -Raw | ConvertFrom-Json",
+        "Get-Content .\\logs\\demo.log -Tail 200",
+        "Get-Item .\\output\\recovered_demo_file.txt | Select Name,Length",
+        "Get-Item .\\output\\recovered_demo_file_from_both.txt | Select Name,Length"
+      ],
+      "notes": "Audit contains which seeder supplied each chunk; logs contain INFO/WARN entries."
+    },
+    {
+      "id": 16,
+      "title": "(Optional) Verify on-chain metadata for the file",
+      "command": "cd M:\\demo\npython - <<'PY'\nfrom web3 import Web3\nimport json\nwith open('deployed_address.txt') as f: addr = f.read().strip()\nwith open('artifacts/contracts/FileRegistry.sol/FileRegistry.json') as f: abi = json.load(f)['abi']\nw3 = Web3(Web3.HTTPProvider('http://127.0.0.1:8545'))\ncontract = w3.eth.contract(address=addr, abi=abi)\nfile_hash = '0xce7039c3b1f4237654e53af6da798aa0c7cdccb8bd31be7abc4115452bda6c8d'  # replace\nroot, chunk_count, owner = contract.functions.getFile(file_hash).call()\nprint('root_hash =', w3.to_hex(root))\nprint('chunk_count =', chunk_count)\nprint('owner =', owner)\nPY",
+      "notes": "Replace the file_hash string with your computed file_hash from step 7."
+    }
+  ],
+  "troubleshooting": {
+    "missing_python_package": "py -3 -m pip install --user <package>",
+    "hardhat_compile_error": "Ensure npm install completed successfully and node_modules/ exists; re-run npm install",
+    "env_key_not_read": "Verify $env:DEPLOYER_PRIVATE_KEY has no leading/trailing spaces using Write-Output $env:DEPLOYER_PRIVATE_KEY",
+    "port_in_use": "Change the port numbers and update the commands consistently",
+    "chunk_verification_failures": "Ensure at least one honest seeder is running and data/chunks contains correct chunk files"
+  },
+  "artifacts_and_files": {
+    "deployed_address": "deployed_address.txt",
+    "contract_artifact": "artifacts/contracts/FileRegistry.sol/FileRegistry.json",
+    "chunks_dir": "data/chunks/",
+    "recovered_chunks_dir": "data/recovered_chunks/",
+  "recovered_files": ["output/recovered_sample.pdf","output/recovered_sample_from_both.pdf"],
+    "logs": "logs/demo.log",
+    "audit": "logs/leecher_audit.json"
+  }
+}

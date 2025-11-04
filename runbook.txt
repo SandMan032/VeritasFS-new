@@ -1,0 +1,129 @@
+VeritasFS Demo Runbook (PowerShell, plain text)
+
+Description:
+Complete, copy-paste-friendly PowerShell runbook from fresh checkout to deploy, register, run seeders and leechers (leecher -> seeder), and verify.
+
+Prerequisites:
+- Node.js and npm installed
+- Python 3 installed (use `python` or `py -3`)
+- Run from repository root: M:\demo
+
+Notes:
+- This runbook installs only the minimal Python packages required (web3, flask, requests). Installing globally can affect other projects; use per-user installs with --user if you prefer.
+
+Steps:
+
+1) Install Node dev dependencies
+cd M:\demo
+npm install
+
+2) Install minimal Python packages (no venv)
+# per-user (preferred)
+py -3 -m pip install --user web3==6.0.0 flask requests colorama==0.4.6
+# or system-wide
+python -m pip install web3==6.0.0 flask requests colorama==0.4.6
+
+Notes: If you have multiple Python installs, use the launcher (py -3). Colorama improves Windows console coloring.
+
+3) Compile smart contracts
+cd M:\demo
+npx hardhat compile
+
+4) Start Hardhat node (keep this terminal open)
+cd M:\demo
+npx hardhat node
+
+Notes: Copy one of the printed private keys (0x...) for DEPLOYER_PRIVATE_KEY.
+
+5) Set deployer private key in PowerShell
+$env:DEPLOYER_PRIVATE_KEY = '0xdf57089febbacf7ba0bc227dafbffa9fc08a93fdc68e1e42411a14efcf23656e'
+
+Notes: Replace with the key shown by hardhat node. No leading/trailing spaces. To persist across new shells use setx.
+
+6) Deploy FileRegistry contract
+cd M:\demo
+python .\scripts\deploy_contract.py
+
+Notes: Writes deployed address to deployed_address.txt in repo root. Requires Hardhat node running.
+
+7) Compute file hash, Merkle root and chunk count
+cd M:\demo
+python .\scripts\compute_hashes.py --file input/sample.pdf --chunk-size 256
+
+Notes: Note the printed file_hash, root_hash and chunk_count; use them when registering on-chain. Uses 256-byte chunks.
+
+8) Register file metadata on-chain
+cd M:\demo
+python .\scripts\register_file.py --file_hash 0x... --root_hash 0x... --chunk_count N
+
+Notes: Replace 0x... and N with values from step 7. Uses DEPLOYER_PRIVATE_KEY to sign.
+
+9) Prepare chunk files
+cd M:\demo
+# flexible: choose any file and chunk size (default 256 bytes)
+python .\scripts\prepare_chunks.py --file input/sample.pdf --chunk-size 256 --outdir data/chunks
+# OR use the PowerShell helper (single command copy/paste):
+.\scripts\prepare_and_verify.ps1 -File "input/sample.pdf" -ChunkSize 256 -OutDir "data/chunks"
+# verify
+Get-ChildItem .\data\chunks | Select-Object Name,Length
+
+Notes: Idempotent: creates chunk files under data/chunks. Use --file to choose a different filename and --chunk-size to adjust chunk size. When copying from the JSON runbook, remove JSON escapes (do NOT include backslashes before quotes).
+
+10) Start honest seeder (Terminal A, keep open)
+cd M:\demo
+python .\scripts\seeder.py --port 5000 --chunks_dir data/chunks
+
+Notes: Serves correct chunks from data/chunks.
+
+11) (Optional) Start corrupted seeder (Terminal B, keep open)
+cd M:\demo
+python .\scripts\seeder.py --port 5001 --chunks_dir data/chunks --corrupted
+
+Notes: Corrupts chunk indices where index % 3 == 0 to demonstrate verification failures.
+
+12) Run leecher and become a seeder (Terminal C, keep open)
+cd M:\demo
+$env:LEECHER_DEBUG='1'
+python .\scripts\leecher.py --seeders http://127.0.0.1:5000 http://127.0.0.1:5001 --file_path input/sample.pdf --output output/recovered_sample.pdf --become-seeder --reseed-port 6000 --reseed-dir data/recovered_chunks
+
+Notes: Downloads & verifies chunks, writes recovered file, audit (logs/leecher_audit.json), recovered_chunks, and starts a reseeder at port 6000.
+
+13) Verify reseeder serves recovered chunks
+Invoke-WebRequest http://127.0.0.1:6000/chunk/0 -OutFile .\tmp_chunk0
+Get-Item .\tmp_chunk0 | Select Name,Length
+
+Notes: Confirms the reseeder started by the leecher is serving chunk 0.
+
+14) Run second leecher (downloads from original seeder + reseeder)
+cd M:\demo
+python .\scripts\leecher.py --seeders http://127.0.0.1:5000 http://127.0.0.1:6000 --file_path input/sample.pdf --output output/recovered_sample_from_both.pdf
+
+Notes: Demonstrates both the original seeder and the previous leecher-now-seeder serving chunks.
+
+15) Inspect audit, logs and outputs
+Get-Content .\logs\leecher_audit.json -Raw | ConvertFrom-Json
+Get-Content .\logs\demo.log -Tail 200
+Get-Item .\output\recovered_sample.pdf | Select Name,Length
+Get-Item .\output\recovered_sample_from_both.pdf | Select Name,Length
+
+Notes: Audit contains which seeder supplied each chunk; logs contain INFO/WARN entries.
+
+
+
+Notes: Replace the file_hash string with your computed file_hash from step 7.
+
+Troubleshooting:
+- missing_python_package: py -3 -m pip install --user <package>
+- hardhat_compile_error: Ensure npm install completed successfully and node_modules/ exists; re-run npm install
+- env_key_not_read: Verify $env:DEPLOYER_PRIVATE_KEY has no leading/trailing spaces using Write-Output $env:DEPLOYER_PRIVATE_KEY
+- port_in_use: Change the port numbers and update the commands consistently
+- chunk_verification_failures: Ensure at least one honest seeder is running and data/chunks contains correct chunk files
+
+Artifacts and files:
+- deployed_address: deployed_address.txt
+- contract_artifact: artifacts/contracts/FileRegistry.sol/FileRegistry.json
+- chunks_dir: data/chunks/
+- recovered_chunks_dir: data/recovered_chunks/
+- recovered_files: output/recovered_sample.pdf, output/recovered_sample_from_both.pdf
+- logs: logs/demo.log
+- audit: logs/leecher_audit.json
